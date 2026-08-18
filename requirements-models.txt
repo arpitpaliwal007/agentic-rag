@@ -1,0 +1,4 @@
+# Local embedding + reranking models. Skip these if you use EMBEDDING_PROVIDER=remote
+# (vLLM serves /v1/embeddings) or EMBEDDING_PROVIDER=hash (CI / offline demo).
+sentence-transformers>=3.0
+torch>=2.2
