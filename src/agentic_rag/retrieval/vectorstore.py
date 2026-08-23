@@ -248,15 +248,35 @@ class QdrantStore:
         )
 
 
+_STORES: dict[tuple, VectorStore] = {}
+
+
 def get_vector_store(settings=None, dim: int | None = None) -> VectorStore:
+    """One store per config, per process.
+
+    Embedded Qdrant locks its storage dir, so a second client in the same process
+    fails and silently falls back to an empty numpy index. Memoising keeps
+    ingestion and serving on the same handle.
+    """
     from agentic_rag.config import get_settings
 
     settings = settings or get_settings()
     settings.ensure_dirs()
     dim = dim or settings.embedding_dim
+    key = (str(settings.index_dir), settings.collection, dim, settings.qdrant_url or "embedded")
+    cached = _STORES.get(key)
+    if cached is not None:
+        return cached
+
     store_path = settings.index_dir / "qdrant"
     try:
-        return QdrantStore(store_path, settings.collection, dim, url=settings.qdrant_url)
+        store: VectorStore = QdrantStore(store_path, settings.collection, dim, url=settings.qdrant_url)
     except Exception as exc:  # missing package, locked path, unreachable server
         log.warning("qdrant unavailable (%s); falling back to the numpy store", exc)
-        return NumpyStore(settings.index_dir / "numpy", dim)
+        store = NumpyStore(settings.index_dir / "numpy", dim)
+    _STORES[key] = store
+    return store
+
+
+def reset_store_cache() -> None:
+    _STORES.clear()
