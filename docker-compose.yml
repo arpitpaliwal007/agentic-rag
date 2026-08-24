@@ -1,0 +1,85 @@
+# Default `docker compose up` starts: api + ui + qdrant.
+# Add a model server with a profile:
+#   docker compose --profile vllm   up   (NVIDIA GPU required)
+#   docker compose --profile ollama up   (CPU/Apple-Silicon friendly)
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        WITH_LOCAL_MODELS: "true"
+    ports: ["8080:8080"]
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8000/v1}
+      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      LLM_API_KEY: EMPTY
+      EMBEDDING_PROVIDER: local
+      EMBEDDING_MODEL: BAAI/bge-small-en-v1.5
+      QDRANT_URL: http://qdrant:6333
+      TRACE_ENABLED: "true"
+      LOG_LEVEL: INFO
+    volumes:
+      - ./data:/app/data
+      - ./storage:/app/storage
+      - hf-cache:/models
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
+  ui:
+    build: .
+    command: streamlit run src/agentic_rag/ui/app.py --server.port 8501 --server.address 0.0.0.0
+    ports: ["8501:8501"]
+    environment:
+      API_URL: http://api:8080
+    depends_on: [api]
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports: ["6333:6333"]
+    volumes: [qdrant-data:/qdrant/storage]
+    restart: unless-stopped
+
+  vllm:
+    profiles: ["vllm"]
+    image: vllm/vllm-openai:latest
+    command: >
+      --model ${LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      --max-model-len 8192
+      --gpu-memory-utilization 0.90
+      --enable-auto-tool-choice
+      --tool-call-parser hermes
+    ports: ["8000:8000"]
+    volumes: [hf-cache:/root/.cache/huggingface]
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama-data:/root/.ollama]
+    restart: unless-stopped
+
+  prometheus:
+    profiles: ["obs"]
+    image: prom/prometheus:latest
+    ports: ["9090:9090"]
+    volumes:
+      - ./docs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on: [api]
+
+volumes:
+  qdrant-data:
+  ollama-data:
+  hf-cache:
