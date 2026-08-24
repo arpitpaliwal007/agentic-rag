@@ -13,3 +13,5 @@ data/eval/golden_set.json
 .coverage
 htmlcov/
 .DS_Store
+data/structured.db
+storage/eval/
